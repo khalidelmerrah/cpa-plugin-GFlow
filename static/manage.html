@@ -632,6 +632,17 @@
         const resp = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: controller.signal, cache: 'no-store' });
         if (requestKey !== managementKey || requestGeneration !== connectionGeneration) throw new Error('The connection changed. Reload the page.');
         if (resp.status === 401 || resp.status === 403) {
+          // GFlow's own errors (such as an expired Google login) carry a gflow_ code. Only a bare 401/403 means the
+          // management key was refused, and only that may drop the management connection.
+          let failure = null;
+          try { failure = await resp.json(); } catch (_) {}
+          const code = typeof failure?.error?.code === 'string' ? failure.error.code : '';
+          if (code.startsWith('gflow_')) {
+            const error = new Error(failure.error.message || 'GFlow request failed (HTTP ' + resp.status + ').');
+            error.status = resp.status;
+            error.code = code;
+            throw error;
+          }
           const message = 'Management authentication failed (HTTP ' + resp.status + '). Log in to the management center again or update the temporary management key.';
           resetConnection(message, true);
           document.getElementById('connection-setup').hidden = false;
@@ -664,12 +675,12 @@
       }
     }
 
-    function showToast(text, type = 'success') {
+    function showToast(text, type = 'success', duration = 3500) {
       const t = document.getElementById('toast');
       t.textContent = text;
       t.className = 'toast ' + type;
       t.style.display = 'block';
-      setTimeout(() => { t.style.display = 'none'; }, 3500);
+      setTimeout(() => { t.style.display = 'none'; }, duration);
     }
 
     function switchTab(name) {
@@ -924,7 +935,11 @@
         showToast('Credits refreshed!');
         loadAll();
       } catch (e) {
-        showToast(e.message, 'error');
+        if (e.code === 'gflow_session_expired') {
+          showToast('Google login expired for this account. Open Google Flow in Chrome signed in to this account, then click Save and sync now in the GFlow login helper.', 'error', 12000);
+        } else {
+          showToast(e.message, 'error');
+        }
         loadAll();
       }
     }

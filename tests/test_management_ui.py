@@ -33,7 +33,7 @@ const context = vm.createContext({
     if (clipboardDenied) throw new Error('clipboard denied'); copiedConfig = value;
   } } },
   console, AbortController, URL, TextEncoder, TextDecoder,
-  setTimeout(callback, milliseconds) { return setTimeout(callback, milliseconds === 120000 ? 25 : milliseconds); },
+  setTimeout(callback, milliseconds) { return setTimeout(callback, milliseconds === 120000 || milliseconds >= 3500 ? 25 : milliseconds); },
   clearTimeout,
   setInterval(callback) { const id = intervals.size + 1; intervals.set(id, callback); return id; },
   clearInterval(id) { intervals.delete(id); },
@@ -42,6 +42,10 @@ const context = vm.createContext({
     requests.push({ path, opts });
     assert.ok(path.startsWith('/v0/management/plugins/gflow/api/'));
     assert.equal(opts.headers.Authorization, 'Bearer test-management-secret');
+    if (mode === 'session-expired' && path.endsWith('/refresh')) {
+      return { status: 401, ok: false, json: async () => ({ success: false,
+        error: { code: 'gflow_session_expired', message: 'Google rejected the login session saved by GFlow.' } }) };
+    }
     let status = mode === 'wrong' ? 401 : 200;
     if (mode === 'config-failure' && path.endsWith('/config')) status = 500;
     if (mode === 'timeout' && path.endsWith('/status')) {
@@ -111,6 +115,16 @@ const el = id => context.document.getElementById(id);
   await context.initializeManagement();
   assert.equal(el('save-settings-button').disabled, false);
   console.log('PASS corrected host login reconnects');
+
+  mode = 'session-expired';
+  await context.refreshCredits(1);
+  await context.loadAll();
+  assert.equal(el('save-settings-button').disabled, false);
+  assert.equal(el('connection-setup').hidden, true);
+  assert.match(el('toast').textContent, /login helper/);
+  assert.doesNotMatch(el('connection-status').textContent, /authentication failed/);
+  mode = 'ok';
+  console.log('PASS an expired Google login asks for a re-sync and keeps the management connection');
 
   mode = 'config-failure';
   await context.loadAll();
@@ -189,7 +203,7 @@ class ManagementUITest(unittest.TestCase):
             capture_output=True, text=True, encoding="utf-8", timeout=20,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(result.stdout.count("PASS "), 14, result.stdout)
+        self.assertEqual(result.stdout.count("PASS "), 15, result.stdout)
         print(result.stdout, end="")
 
 
